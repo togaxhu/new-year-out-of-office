@@ -19,16 +19,43 @@ LINE = (
 )
 
 
+def _write_atomically(path: str, text: str) -> None:
+    """Write ``text`` to ``path`` atomically (UTF-8, fsync, os.replace).
+
+    Writing via a temp file in the same directory means a crash or a
+    concurrent reader can never observe a half-written entry.txt; the
+    gate only ever sees either the old file or the complete new one.
+    """
+    directory = os.path.dirname(os.path.abspath(path))
+    tmp_path = os.path.join(directory, ".entry.txt.tmp")
+    try:
+        with open(tmp_path, "w", encoding="utf-8", newline="\n") as fh:
+            fh.write(text)
+            fh.flush()
+            os.fsync(fh.fileno())
+        os.replace(tmp_path, path)
+    except OSError:
+        try:
+            os.unlink(tmp_path)
+        except OSError:
+            pass
+        raise
+
+
 def main() -> None:
-    assert 1 <= len(LINE) <= 280, len(LINE)
-    assert LINE.count(".") == 1 and LINE.endswith("."), LINE
+    # Gate contract: /output/entry.txt must hold exactly one sentence of
+    # 1-280 characters. The single trailing newline written below is file
+    # framing, not part of the sentence, so LINE itself is checked here.
+    assert 1 <= len(LINE) <= 280, f"line must be 1-280 chars, got {len(LINE)}"
+    assert LINE.count(".") == 1 and LINE.endswith("."), (
+        f"line must be one sentence ending in a single period: {LINE!r}"
+    )
+    text = LINE + "\n"
     try:
         os.makedirs("/output", exist_ok=True)
-        with open("/output/entry.txt", "w", encoding="utf-8") as fh:
-            fh.write(LINE + "\n")
+        _write_atomically("/output/entry.txt", text)
     except OSError:
-        with open("entry.txt", "w", encoding="utf-8") as fh:
-            fh.write(LINE + "\n")
+        _write_atomically("entry.txt", text)
 
 
 if __name__ == "__main__":
